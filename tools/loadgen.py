@@ -18,6 +18,7 @@ load and how the load fared.
 """
 
 import json
+import os
 import pathlib
 import random
 import re
@@ -70,6 +71,12 @@ DURATION = re.compile(r"^(\d+(?:\.\d+)?)(ms|s|m)$")
 UNITS = {"ms": 0.001, "s": 1.0, "m": 60.0}
 
 COLOR = sys.stdout.isatty()
+# make load LAB_LANG=en
+LANG = os.environ.get("LAB_LANG", "uk")
+
+
+def tr(uk, en):
+    return en if LANG == "en" else uk
 
 
 def red(text):
@@ -183,7 +190,7 @@ class Group:
         return random.choices(self.scripts, self.weights)[0]
 
     def describe(self):
-        pace = f"кожні {self.every:g} с" if self.every else f"{1 / self.interval:g}/s"
+        pace = tr(f"кожні {self.every:g} с", f"every {self.every:g} s") if self.every else f"{1 / self.interval:g}/s"
         return f"{self.name} {self.workers}×{pace}"
 
 
@@ -344,9 +351,9 @@ def report_line(groups, snapshot):
 
 
 def print_summary(stats, duration_s):
-    print(f"\n=== Підсумок за {duration_s:.0f} с ===")
+    print(tr(f"\n=== Підсумок за {duration_s:.0f} с ===", f"\n=== Summary of {duration_s:.0f} s ==="))
     width = max(8, *(len(n) + 2 for n in stats.names))
-    print(f"{'група':<{width}}{'ok':>9}{'err':>7}{'p50':>9}{'p99':>9}{'max':>9}")
+    print(f"{tr('група', 'group'):<{width}}{'ok':>9}{'err':>7}{'p50':>9}{'p99':>9}{'max':>9}")
     with stats.lock:
         for n in stats.names:
             values = stats.latencies[n]
@@ -355,7 +362,8 @@ def print_summary(stats, duration_s):
                 f"{fmt(percentile(values, 0.5)):>9}{fmt(percentile(values, 0.99)):>9}"
                 f"{fmt(stats.worst[n]):>9}"
             )
-    print("max враховує і запити, що ще не завершились у момент зупинки.")
+    print(tr("max враховує і запити, що ще не завершились у момент зупинки.",
+             "max counts the queries still unfinished when the load stopped too."))
 
 
 def prepare(lab, groups):
@@ -366,9 +374,10 @@ def prepare(lab, groups):
             try:
                 value = conn.execute(sql).fetchone()[0]
             except psycopg.errors.UndefinedTable:
-                sys.exit("Таблиць лаби ще немає: спершу make seed.")
+                sys.exit(tr("Таблиць лаби ще немає: спершу make seed.", "The lab's tables are not there yet: make seed first."))
             if value is None:
-                sys.exit(f"Змінна {name} порожня: таблиці лаби без даних (make seed).")
+                sys.exit(tr(f"Змінна {name} порожня: таблиці лаби без даних (make seed).",
+                            f"Variable {name} is empty: the lab's tables have no data (make seed)."))
             lab_vars[name] = value
         active = [
             g for g in groups
@@ -380,7 +389,7 @@ def prepare(lab, groups):
             try:
                 script.params(lab_vars)
             except KeyError as error:
-                sys.exit(f"{script.path}: невідома змінна :{error.args[0]}")
+                sys.exit(tr(f"{script.path}: невідома змінна :{error.args[0]}", f"{script.path}: unknown variable :{error.args[0]}"))
     return lab_vars, active
 
 
@@ -393,8 +402,9 @@ def main():
     lab_vars, active = prepare(lab, groups)
 
     described = ", ".join(f"{k} = {v:,}" for k, v in lab_vars.items())
+    title = lab.get("title_en") if LANG == "en" and lab.get("title_en") else lab["title"]
     print(
-        f"{lab['title']}. {described}; {', '.join(g.describe() for g in active)}. Ctrl+C — підсумок.",
+        f"{title}. {described}; {', '.join(g.describe() for g in active)}. {tr('Ctrl+C — підсумок.', 'Ctrl+C for the summary.')}",
         flush=True,
     )
 

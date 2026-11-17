@@ -154,13 +154,18 @@ func (s *Server) publish(frame Frame) {
 	}
 }
 
-func (s *Server) getLab(w http.ResponseWriter, _ *http.Request) {
-	l, _ := s.current()
-	s.writeLab(w, l)
+// The page passes its language as ?lang=en; the lab's text, the check and psql follow it.
+func langOf(r *http.Request) lab.Lang {
+	return lab.ParseLang(r.URL.Query().Get("lang"))
 }
 
-func (s *Server) writeLab(w http.ResponseWriter, l *lab.Lab) {
-	readme, err := l.README()
+func (s *Server) getLab(w http.ResponseWriter, r *http.Request) {
+	l, _ := s.current()
+	s.writeLab(w, l, langOf(r))
+}
+
+func (s *Server) writeLab(w http.ResponseWriter, l *lab.Lab, lang lab.Lang) {
+	readme, err := l.README(lang)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -171,10 +176,11 @@ func (s *Server) writeLab(w http.ResponseWriter, l *lab.Lab) {
 // labEntry is a lab of the catalogue. Seeded says whether its table exists; nil when the database
 // could not be asked.
 type labEntry struct {
-	ID     string `json:"id"`
-	Title  string `json:"title"`
-	Table  string `json:"table"`
-	Seeded *bool  `json:"seeded"`
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	TitleEN string `json:"title_en,omitempty"`
+	Table   string `json:"table"`
+	Seeded  *bool  `json:"seeded"`
 }
 
 func (s *Server) getLabs(w http.ResponseWriter, r *http.Request) {
@@ -190,7 +196,7 @@ func (s *Server) getLabs(w http.ResponseWriter, r *http.Request) {
 	seeded := s.seeded(r.Context(), tables)
 	entries := make([]labEntry, len(labs))
 	for i, l := range labs {
-		entries[i] = labEntry{ID: l.ID, Title: l.Title, Table: l.Table}
+		entries[i] = labEntry{ID: l.ID, Title: l.Title, TitleEN: l.TitleEN, Table: l.Table}
 		if v, ok := seeded[l.Table]; ok {
 			entries[i].Seeded = &v
 		}
@@ -239,7 +245,7 @@ func (s *Server) postLab(w http.ResponseWriter, r *http.Request) {
 	s.switching.Lock()
 	defer s.switching.Unlock()
 	if l, _ := s.current(); l.ID == req.ID {
-		s.writeLab(w, l)
+		s.writeLab(w, l, langOf(r))
 		return
 	}
 	next, err := s.find(req.ID)
@@ -261,7 +267,7 @@ func (s *Server) postLab(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.history = nil
 	s.mu.Unlock()
-	s.writeLab(w, next)
+	s.writeLab(w, next, langOf(r))
 }
 
 func (s *Server) getLoad(w http.ResponseWriter, _ *http.Request) {
@@ -291,7 +297,8 @@ func (s *Server) postLoad(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, gen.Status())
 }
 
-// postCheck runs the lab's check.py in the console container, as `make check` does.
+// postCheck runs the lab's check.py in the console container, as `make check` does, in the page's
+// language.
 func (s *Server) postCheck(w http.ResponseWriter, r *http.Request) {
 	l, _ := s.current()
 	dir := l.Dir
@@ -305,7 +312,7 @@ func (s *Server) postCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "docker", "compose", "exec", "-T", "console",
+	cmd := exec.CommandContext(ctx, "docker", "compose", "exec", "-T", "-e", "LAB_LANG="+string(langOf(r)), "console",
 		"python3", path.Join(filepath.ToSlash(dir), "check.py"))
 	cmd.Dir = s.projectDir
 	output, err := cmd.CombinedOutput()

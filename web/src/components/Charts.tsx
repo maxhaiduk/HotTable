@@ -2,12 +2,15 @@ import { useMemo } from 'react'
 import type { Frame } from '../types'
 import { bytes, duration, groupColor } from '../format'
 import { TimeChart, type Series } from './TimeChart'
+import { useT } from '../i18n'
 
 const group = (frame: Frame, name: string) => frame.load?.find((w) => w.group === name)
 const positive = (value: number | undefined) => (value && value > 0 ? value : null)
 
 // One line per load group of the lab: lookup groups show their latency, the rest their throughput.
 export function Charts({ frames, groups }: { frames: Frame[]; groups: string[] }) {
+  const t = useT()
+  const behind = t('репліка позаду', 'replica behind')
   const traffic = groups.filter((g) => g !== 'lookup')
   const throughput = useMemo<Series[]>(
     () => traffic.map((g) => ({ label: `${g}/s`, color: groupColor(g), value: (f) => group(f, g)?.count ?? null })),
@@ -39,22 +42,34 @@ export function Charts({ frames, groups }: { frames: Frame[]; groups: string[] }
   const replication = useMemo<Series[]>(
     () => [
       { label: 'WAL / s', color: '#94a3b8', value: (f) => (f.db.error ? null : f.db.wal_rate) },
-      { label: 'репліка позаду', color: '#fbbf24', value: (f) => f.db.replicas?.[0]?.behind_bytes ?? null },
+      { label: behind, color: '#fbbf24', value: (f) => f.db.replicas?.[0]?.behind_bytes ?? null },
     ],
-    [],
+    [behind],
   )
 
   return (
     <div className="grid grid-cols-1 gap-3 @4xl:grid-cols-3">
       <TimeChart
-        title="Пропускна здатність"
+        title={t('Пропускна здатність', 'Throughput')}
         frames={frames}
         series={throughput}
         format={(v) => `${Math.round(v)}/s`}
         floor={10}
       />
-      <TimeChart title="Затримка (лог. шкала)" frames={frames} series={latency} format={duration} log />
-      <TimeChart title="WAL і репліка" frames={frames} series={replication} format={bytes} floor={1024} />
+      <TimeChart
+        title={t('Затримка (лог. шкала)', 'Latency (log scale)')}
+        frames={frames}
+        series={latency}
+        format={duration}
+        log
+      />
+      <TimeChart
+        title={t('WAL і репліка', 'WAL and replica')}
+        frames={frames}
+        series={replication}
+        format={bytes}
+        floor={1024}
+      />
     </div>
   )
 }

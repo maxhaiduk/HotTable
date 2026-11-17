@@ -115,6 +115,7 @@ export interface LabInfo {
   lab: {
     id: string
     title: string
+    title_en?: string
     table: string
     watch?: string[]
     load: { name: string; workers: number; rate?: number; requires?: string }[]
@@ -126,6 +127,7 @@ export interface LabInfo {
 export interface LabEntry {
   id: string
   title: string
+  title_en?: string
   table: string
   seeded: boolean | null
 }

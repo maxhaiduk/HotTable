@@ -1,4 +1,5 @@
 import type { PointerEvent as ReactPointerEvent } from 'react'
+import { useT } from '../i18n'
 
 interface Props {
   axis: 'x' | 'y'
@@ -9,6 +10,7 @@ interface Props {
 
 // A border between two areas that the mouse can drag; a double click restores the default size.
 export function Splitter({ axis, onMove, onReset }: Props) {
+  const t = useT()
   const start = (e: ReactPointerEvent<HTMLDivElement>) => {
     e.preventDefault()
     const el = e.currentTarget
@@ -28,7 +30,10 @@ export function Splitter({ axis, onMove, onReset }: Props) {
     <div
       role="separator"
       aria-orientation={axis === 'x' ? 'vertical' : 'horizontal'}
-      title="Потягни, щоб змінити розмір; подвійний клік повертає типовий"
+      title={t(
+        'Потягни, щоб змінити розмір; подвійний клік повертає типовий',
+        'Drag to resize; double-click restores the default',
+      )}
       onPointerDown={start}
       onDoubleClick={onReset}
       className={`shrink-0 bg-line transition-colors hover:bg-accent/50 active:bg-accent ${

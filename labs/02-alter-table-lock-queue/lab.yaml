@@ -1,4 +1,5 @@
 title: ALTER TABLE і черга блокувань
+title_en: ALTER TABLE and the lock queue
 table: orders
 
 # Computed once when the load starts; the scripts use them as :name.

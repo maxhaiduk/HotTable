@@ -4,8 +4,13 @@
 \pset null ''
 SET lock_timeout = '500ms';
 SET statement_timeout = '2s';
+\ir lang.sql
 
+\if :lang_en
+\echo '== Sessions other than loadgen =='
+\else
 \echo '== Сесії, крім loadgen =='
+\endif
 SELECT pid,
        application_name AS app,
        state,
@@ -37,7 +42,11 @@ WHERE application_name LIKE 'loadgen%' AND application_name <> 'loadgen-run'
 GROUP BY application_name
 ORDER BY application_name;
 
+\if :lang_en
+\echo '== Locks on orders (ordinary locks of loadgen not shown) =='
+\else
 \echo '== Блокування на orders (звичайні блокування loadgen не показано) =='
+\endif
 SELECT l.pid,
        a.application_name AS app,
        l.mode,
@@ -49,7 +58,11 @@ WHERE l.locktype = 'relation'
   AND (a.application_name NOT LIKE 'loadgen%' OR NOT l.granted)
 ORDER BY l.granted DESC, l.pid;
 
+\if :lang_en
+\echo '== Index build (pg_stat_progress_create_index) =='
+\else
 \echo '== Побудова індексу (pg_stat_progress_create_index) =='
+\endif
 SELECT p.pid,
        p.command,
        p.phase,
@@ -61,7 +74,11 @@ SELECT p.pid,
 FROM pg_stat_progress_create_index AS p
 JOIN pg_stat_activity AS a USING (pid);
 
+\if :lang_en
+\echo '== Indexes of orders (size estimated from pg_class.relpages) =='
+\else
 \echo '== Індекси orders (розмір оцінений з pg_class.relpages) =='
+\endif
 SELECT c.relname AS index,
        i.indisvalid AS valid,
        i.indisready AS ready,
@@ -71,7 +88,11 @@ JOIN pg_class AS c ON c.oid = i.indexrelid
 WHERE i.indrelid = to_regclass('public.orders')
 ORDER BY c.relname;
 
+\if :lang_en
+\echo '== Replica =='
+\else
 \echo '== Репліка =='
+\endif
 SELECT application_name AS replica,
        state,
        pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn)) AS replay_behind,

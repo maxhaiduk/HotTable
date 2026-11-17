@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { LoadStatus } from '../types'
+import { useT } from '../i18n'
 
 interface Props {
   running: boolean
@@ -7,6 +8,7 @@ interface Props {
 }
 
 export function LoadButton({ running, onChange }: Props) {
+  const t = useT()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -42,7 +44,11 @@ export function LoadButton({ running, onChange }: Props) {
           running ? 'border border-stuck/60 text-stuck hover:bg-stuck/10' : 'bg-accent text-ink hover:bg-lime-300'
         }`}
       >
-        {busy ? '…' : running ? '■ Зупинити й підсумувати' : '▶ Запустити навантаження'}
+        {busy
+          ? '…'
+          : running
+            ? t('■ Зупинити й підсумувати', '■ Stop and sum up')
+            : t('▶ Запустити навантаження', '▶ Start the load')}
       </button>
     </div>
   )

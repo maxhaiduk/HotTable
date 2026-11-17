@@ -5,7 +5,7 @@
 
 SELECT to_regclass('orders') IS NOT NULL AND to_regclass('customers') IS NOT NULL AS have_tables \gset
 \if :have_tables
-\echo 'orders і customers уже є: беру їх'
+\echo 'orders and customers are there already: keeping them'
 \else
 \ir ../01-index-on-busy-table/seed.sql
 \endif

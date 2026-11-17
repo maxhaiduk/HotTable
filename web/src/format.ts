@@ -59,3 +59,8 @@ export function labNumber(id: string): string {
   const digits = id.match(/^\d+/)?.[0]
   return digits ? String(Number(digits)) : id
 }
+
+// A lab's title in the page's language; a lab without an English title keeps its own.
+export function labTitle(lab: { title: string; title_en?: string }, lang: 'uk' | 'en'): string {
+  return lang === 'en' && lab.title_en ? lab.title_en : lab.title
+}

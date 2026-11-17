@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { wsUrl } from '../format'
+import { useLang, useT } from '../i18n'
 
 type Target = 'primary' | 'replica'
 
@@ -30,13 +31,18 @@ const Kbd = ({ children }: { children: string }) => (
 )
 
 export function Terminals({ open, onToggleOpen, maximized, onToggleMaximize }: Props) {
+  const tr = useT()
   const [tabs, setTabs] = useState<Tab[]>(() => [newTab('primary', 'psql 1'), newTab('replica', 'replica')])
   const [active, setActive] = useState(tabs[0].key)
 
   const addPrimary = () => {
     const n = tabs.filter((t) => t.target === 'primary').length + 1
     const tab = newTab('primary', `psql ${n}`)
-    setTabs((list) => [...list.filter((t) => t.target === 'primary'), tab, ...list.filter((t) => t.target === 'replica')])
+    setTabs((list) => [
+      ...list.filter((t) => t.target === 'primary'),
+      tab,
+      ...list.filter((t) => t.target === 'replica'),
+    ])
     setActive(tab.key)
   }
   const close = (key: string) => {
@@ -76,7 +82,7 @@ export function Terminals({ open, onToggleOpen, maximized, onToggleMaximize }: P
               <button
                 onClick={() => close(t.key)}
                 className="px-1 text-xs text-slate-600 hover:text-stuck"
-                title="Закрити сесію"
+                title={tr('Закрити сесію', 'Close the session')}
               >
                 ×
               </button>
@@ -88,31 +94,39 @@ export function Terminals({ open, onToggleOpen, maximized, onToggleMaximize }: P
         <button
           onClick={addPrimary}
           className="px-2 py-1 font-mono text-xs text-accent hover:text-lime-300"
-          title="Ще одна сесія psql на primary"
+          title={tr('Ще одна сесія psql на primary', 'Another psql session on the primary')}
         >
           + psql
         </button>
         <button
           onClick={restart}
           className="ml-auto px-2 py-1 text-xs text-slate-500 hover:text-slate-200"
-          title="Закрити цю сесію psql і відкрити нову"
+          title={tr('Закрити цю сесію psql і відкрити нову', 'Close this psql session and open a new one')}
         >
-          ⟳ нова сесія
+          {tr('⟳ нова сесія', '⟳ new session')}
         </button>
         <button
           onClick={onToggleMaximize}
           className="px-2 py-1 text-xs text-slate-500 hover:text-slate-200"
-          title={maximized ? 'Повернути консоль на місце (Ctrl+Shift+X)' : 'Консоль на весь екран (Ctrl+Shift+X)'}
+          title={
+            maximized
+              ? tr('Повернути консоль на місце (Ctrl+Shift+X)', 'Put the console back (Ctrl+Shift+X)')
+              : tr('Консоль на весь екран (Ctrl+Shift+X)', 'Console full screen (Ctrl+Shift+X)')
+          }
         >
-          {maximized ? '⤡ на місце' : '⤢ на весь екран'}
+          {maximized ? tr('⤡ на місце', '⤡ restore') : tr('⤢ на весь екран', '⤢ full screen')}
           <Kbd>Ctrl+Shift+X</Kbd>
         </button>
         <button
           onClick={onToggleOpen}
           className="px-2 py-1 text-xs text-slate-500 hover:text-slate-200"
-          title={open ? 'Згорнути консоль у рядок вкладок (Ctrl+`)' : 'Розгорнути консоль (Ctrl+`)'}
+          title={
+            open
+              ? tr('Згорнути консоль у рядок вкладок (Ctrl+`)', 'Fold the console into its tab bar (Ctrl+`)')
+              : tr('Розгорнути консоль (Ctrl+`)', 'Unfold the console (Ctrl+`)')
+          }
         >
-          {open ? '▾ згорнути' : '▴ консоль'}
+          {open ? tr('▾ згорнути', '▾ fold') : tr('▴ консоль', '▴ console')}
           <Kbd>Ctrl+`</Kbd>
         </button>
       </div>
@@ -134,6 +148,15 @@ interface ViewProps {
 }
 
 function TerminalView({ target, visible, open, maximized }: ViewProps) {
+  // A psql session keeps the language it was opened in: switching it would mean a new session.
+  const lang = useLang()
+  const tr = useT()
+  const langRef = useRef(lang)
+  const tRef = useRef(tr)
+  useEffect(() => {
+    langRef.current = lang
+    tRef.current = tr
+  })
   const box = useRef<HTMLDivElement>(null)
   const fitRef = useRef<() => void>(() => {})
   const typeRef = useRef<(text: string) => void>(() => {})
@@ -153,7 +176,7 @@ function TerminalView({ target, visible, open, maximized }: ViewProps) {
     term.open(el)
     termRef.current = term
 
-    const ws = new WebSocket(wsUrl(`/ws/term?target=${target}`))
+    const ws = new WebSocket(wsUrl(`/ws/term?target=${target}&lang=${langRef.current}`))
     ws.binaryType = 'arraybuffer'
     const encoder = new TextEncoder()
     const resize = () => {
@@ -170,7 +193,13 @@ function TerminalView({ target, visible, open, maximized }: ViewProps) {
     }
     ws.onopen = resize
     ws.onmessage = (e) => term.write(typeof e.data === 'string' ? e.data : new Uint8Array(e.data))
-    ws.onclose = () => term.write('\r\n\x1b[33m[сесію закрито: «⟳ нова сесія», щоб відкрити ще одну]\x1b[0m\r\n')
+    ws.onclose = () => {
+      const note = tRef.current(
+        '[сесію закрито: «⟳ нова сесія», щоб відкрити ще одну]',
+        '[session closed: «⟳ new session» opens another]',
+      )
+      term.write(`\r\n\x1b[33m${note}\x1b[0m\r\n`)
+    }
     const input = term.onData((data) => {
       if (ws.readyState === WebSocket.OPEN) ws.send(encoder.encode(data))
     })

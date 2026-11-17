@@ -40,7 +40,8 @@ func ownPrefix(pid int) string {
 	return fmt.Sprintf("%s=%d-", markerVar, pid)
 }
 
-// Handler serves one terminal per WebSocket; ?target= picks the command.
+// Handler serves one terminal per WebSocket; ?target= picks the command, and ?lang=en makes the
+// lab's psql scripts talk English (psql -v lang=en).
 type Handler struct {
 	// Dir is where docker compose finds the project.
 	Dir string
@@ -64,8 +65,12 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer ws.CloseNow()
 
+	lang := "uk"
+	if r.URL.Query().Get("lang") == "en" {
+		lang = "en"
+	}
 	marker := ownPrefix(os.Getpid()) + newMarker()
-	command := append([]string{"compose", "exec", "console", "psql", "-v", marker}, args...)
+	command := append([]string{"compose", "exec", "console", "psql", "-v", marker, "-v", "lang=" + lang}, args...)
 	cmd := exec.Command("docker", command...)
 	cmd.Dir = h.Dir
 	cmd.Env = append(os.Environ(), "TERM=xterm-256color")

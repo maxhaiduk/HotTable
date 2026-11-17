@@ -1,4 +1,5 @@
 title: Індекс на великій таблиці під навантаженням
+title_en: An index on a big table under load
 table: orders
 # Step 3 adds a partitioned copy; the panels show its locks and indexes, partitions included.
 watch: [orders_part]

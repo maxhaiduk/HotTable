@@ -15,6 +15,8 @@ type Lab struct {
 	ID    string `yaml:"-" json:"id"`
 	Dir   string `yaml:"-" json:"-"`
 	Title string `yaml:"title" json:"title"`
+	// TitleEN is the title in English; the English text is README.en.md next to README.md.
+	TitleEN string `yaml:"title_en" json:"title_en,omitempty"`
 	// Table is the table the lab is about: the locks and indexes panels watch it.
 	Table string `yaml:"table" json:"table"`
 	// Watch adds tables the panels show as well, each with its partitions.
@@ -105,8 +107,29 @@ func List(dir string) ([]*Lab, error) {
 	return labs, nil
 }
 
-// README returns the lab's text in markdown.
-func (l *Lab) README() (string, error) {
+// Lang is the language of a lab's text and of what its tools print: "uk", the original, or "en".
+type Lang string
+
+const (
+	Ukrainian Lang = "uk"
+	English   Lang = "en"
+)
+
+// ParseLang reads a language from a request; anything but "en" means Ukrainian.
+func ParseLang(text string) Lang {
+	if text == string(English) {
+		return English
+	}
+	return Ukrainian
+}
+
+// README returns the lab's text in markdown, in English from README.en.md when there is one.
+func (l *Lab) README(lang Lang) (string, error) {
+	if lang == English {
+		if data, err := os.ReadFile(filepath.Join(l.Dir, "README.en.md")); err == nil {
+			return string(data), nil
+		}
+	}
 	data, err := os.ReadFile(filepath.Join(l.Dir, "README.md"))
 	return string(data), err
 }

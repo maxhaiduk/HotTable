@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import type { DbState, Lock } from '../types'
 import { bytes, docsPages, docsUrl, duration } from '../format'
+import { useT } from '../i18n'
 
 interface PanelProps {
   title: string
@@ -11,6 +12,7 @@ interface PanelProps {
 }
 
 function Panel({ title, hint, href, children }: PanelProps) {
+  const t = useT()
   return (
     <section className="rounded-lg border border-line bg-panel p-3">
       <div className="mb-2 flex items-baseline justify-between gap-2">
@@ -22,7 +24,7 @@ function Panel({ title, hint, href, children }: PanelProps) {
               target="_blank"
               rel="noreferrer"
               className="truncate font-mono text-[10px] text-slate-500 underline decoration-slate-700 underline-offset-2 hover:text-accent hover:decoration-accent"
-              title="Документація PostgreSQL"
+              title={t('Документація PostgreSQL', 'PostgreSQL documentation')}
             >
               {hint} ↗
             </a>
@@ -53,11 +55,13 @@ function groupLocks(locks: Lock[]) {
 
 // Panels with nothing to show fold into one status line, so what does happen fits on the screen.
 export function DbPanels({ db, table }: { db: DbState | undefined; table: string }) {
+  const t = useT()
   if (!db) return null
   if (db.error) {
     return (
       <div className="rounded-lg border border-stuck/50 bg-stuck/10 p-3 font-mono text-xs text-stuck">
-        labd не бачить базу: {db.error}. Чи запущено стенд (make up)?
+        {t('labd не бачить базу', 'labd cannot reach the database')}: {db.error}.{' '}
+        {t('Чи запущено стенд (make up)?', 'Is the stand up (make up)?')}
       </div>
     )
   }
@@ -67,10 +71,10 @@ export function DbPanels({ db, table }: { db: DbState | undefined; table: string
   const sessions = db.sessions ?? []
   const loadgen = db.loadgen ?? []
   const quiet = [
-    !locks.length && 'блокувань немає',
-    !progress.length && 'індекс не будується',
-    !sessions.length && 'інших сесій немає',
-    !loadgen.length && 'loadgen не підключений',
+    !locks.length && t('блокувань немає', 'no locks'),
+    !progress.length && t('індекс не будується', 'no index build'),
+    !sessions.length && t('інших сесій немає', 'no other sessions'),
+    !loadgen.length && t('loadgen не підключений', 'loadgen not connected'),
   ].filter((text): text is string => Boolean(text))
 
   return (
@@ -84,15 +88,17 @@ export function DbPanels({ db, table }: { db: DbState | undefined; table: string
       )}
       <div className="grid grid-cols-1 gap-3 @4xl:grid-cols-2">
         {locks.length > 0 && (
-          <Panel title="Блокування" hint="pg_locks" href={docs('locks')}>
+          <Panel title={t('Блокування', 'Locks')} hint="pg_locks" href={docs('locks')}>
             <ul className="space-y-1 font-mono text-xs">
               {locks.map((l) => (
                 <li key={`${l.app}${l.relation}${l.mode}${l.granted}`} className="flex items-baseline gap-2">
                   <span className={`whitespace-nowrap ${l.granted ? 'text-accent' : 'animate-pulse text-amber-400'}`}>
-                    {l.granted ? '■ тримає' : '◷ чекає'}
+                    {l.granted ? t('■ тримає', '■ holds') : t('◷ чекає', '◷ waits')}
                   </span>
                   <span className="text-slate-100">{l.mode}</span>
-                  <span className="text-slate-300">на {l.relation}</span>
+                  <span className="text-slate-300">
+                    {t('на', 'on')} {l.relation}
+                  </span>
                   <span className="text-slate-400">
                     {l.app || '—'}
                     {l.count > 1 ? ` ×${l.count}` : ''} · pid {l.pidList.join(', ')}
@@ -104,7 +110,11 @@ export function DbPanels({ db, table }: { db: DbState | undefined; table: string
         )}
 
         {progress.length > 0 && (
-          <Panel title="Побудова індексу" hint="pg_stat_progress_create_index" href={docs('progress')}>
+          <Panel
+            title={t('Побудова індексу', 'Index build')}
+            hint="pg_stat_progress_create_index"
+            href={docs('progress')}
+          >
             {progress.map((b) => {
               const share = b.blocks_total
                 ? b.blocks_done / b.blocks_total
@@ -125,7 +135,7 @@ export function DbPanels({ db, table }: { db: DbState | undefined; table: string
                   </div>
                   {b.waits_for_pid && (
                     <div className="font-mono text-amber-400">
-                      чекає на pid {b.waits_for_pid} ({b.lockers_done}/{b.lockers_total})
+                      {t('чекає на pid', 'waits for pid')} {b.waits_for_pid} ({b.lockers_done}/{b.lockers_total})
                     </div>
                   )}
                 </div>
@@ -135,7 +145,11 @@ export function DbPanels({ db, table }: { db: DbState | undefined; table: string
         )}
 
         {sessions.length > 0 && (
-          <Panel title="Сесії, крім loadgen" hint="pg_stat_activity" href={docs('activity')}>
+          <Panel
+            title={t('Сесії, крім loadgen', 'Sessions other than loadgen')}
+            hint="pg_stat_activity"
+            href={docs('activity')}
+          >
             <table className="w-full table-fixed font-mono text-xs">
               <tbody>
                 {sessions.map((s) => (
@@ -158,7 +172,7 @@ export function DbPanels({ db, table }: { db: DbState | undefined; table: string
                       {s.state !== 'idle' && (s.waits_on || pids(s.blocked_by)) && (
                         <div className="truncate text-amber-400">
                           {s.waits_on}
-                          {pids(s.blocked_by) && ` · чекає на pid ${pids(s.blocked_by)}`}
+                          {pids(s.blocked_by) && ` · ${t('чекає на pid', 'waits for pid')} ${pids(s.blocked_by)}`}
                         </div>
                       )}
                     </td>
@@ -174,8 +188,8 @@ export function DbPanels({ db, table }: { db: DbState | undefined; table: string
             <table className="w-full font-mono text-xs">
               <thead className="text-left text-[10px] text-slate-600">
                 <tr>
-                  <th className="font-normal">група</th>
-                  <th className="font-normal">чекають lock</th>
+                  <th className="font-normal">{t('група', 'group')}</th>
+                  <th className="font-normal">{t('чекають lock', 'waiting for a lock')}</th>
                   <th className="font-normal">top_wait</th>
                   <th className="font-normal">blocked_by</th>
                 </tr>
@@ -196,7 +210,7 @@ export function DbPanels({ db, table }: { db: DbState | undefined; table: string
           </Panel>
         )}
 
-        <Panel title="Індекси" hint="pg_index" href={docs('index')}>
+        <Panel title={t('Індекси', 'Indexes')} hint="pg_index" href={docs('index')}>
           <ul className="space-y-1.5 text-xs">
             {(db.indexes ?? []).map((i, n, all) => (
               <li key={i.name}>
@@ -229,16 +243,16 @@ export function DbPanels({ db, table }: { db: DbState | undefined; table: string
           </ul>
         </Panel>
 
-        <Panel title="Репліка" hint="pg_stat_replication" href={docs('replication')}>
+        <Panel title={t('Репліка', 'Replica')} hint="pg_stat_replication" href={docs('replication')}>
           {(db.replicas ?? []).length === 0 ? (
-            <div className="text-xs text-stuck">Репліка не підключена.</div>
+            <div className="text-xs text-stuck">{t('Репліка не підключена.', 'No replica connected.')}</div>
           ) : (
             (db.replicas ?? []).map((r) => (
               <div key={r.name} className="flex gap-4 font-mono text-xs">
                 <span className="text-slate-200">{r.name}</span>
                 <span className="text-slate-400">{r.state}</span>
                 <span className={r.behind_bytes > 16 * 1024 * 1024 ? 'text-amber-400' : 'text-slate-400'}>
-                  позаду {bytes(r.behind_bytes)}
+                  {t('позаду', 'behind')} {bytes(r.behind_bytes)}
                 </span>
                 <span className="text-slate-400">lag {duration(r.lag_seconds)}</span>
               </div>
