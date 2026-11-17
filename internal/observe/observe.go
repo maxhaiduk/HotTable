@@ -136,7 +136,7 @@ SELECT application_name AS app,
                    FROM pg_stat_activity AS w, unnest(pg_blocking_pids(w.pid)) AS b
                   WHERE w.application_name = a.application_name), '{}') AS blocked_by
 FROM pg_stat_activity AS a
-WHERE application_name LIKE 'loadgen%'
+WHERE application_name LIKE 'loadgen%' AND application_name <> 'loadgen-run'
 GROUP BY application_name
 ORDER BY application_name`
 
@@ -168,16 +168,34 @@ SELECT p.pid, p.command, p.phase,
 FROM pg_stat_progress_create_index AS p
 JOIN pg_stat_activity AS a USING (pid)`
 
+// The definition is put together from the catalogs, e.g. "UNIQUE btree (id) INCLUDE (status)":
+// pg_get_indexdef takes AccessShareLock on the table, so it would queue behind an ALTER TABLE
+// waiting for its lock and time the snapshot out just when the locks are worth watching.
 const indexesSQL = labRelations + `
 SELECT c.relname AS name,
        t.relname AS table_name,
        i.indisvalid AS valid,
        i.indisready AS ready,
        c.relpages::bigint * current_setting('block_size')::bigint AS bytes,
-       pg_get_indexdef(i.indexrelid) AS definition
+       concat_ws(' ',
+                 CASE WHEN i.indisunique THEN 'UNIQUE' END,
+                 am.amname,
+                 '(' || k.keys || ')',
+                 'INCLUDE (' || k.included || ')',
+                 CASE WHEN i.indpred IS NOT NULL THEN 'WHERE …' END) AS definition
 FROM pg_index AS i
 JOIN pg_class AS c ON c.oid = i.indexrelid
 JOIN pg_class AS t ON t.oid = i.indrelid
+JOIN pg_am AS am ON am.oid = c.relam
+CROSS JOIN LATERAL (
+    -- attnum 0 stands for an expression.
+    SELECT string_agg(coalesce(a.attname::text, 'expr'), ', ' ORDER BY n.ord)
+               FILTER (WHERE n.ord <= i.indnkeyatts) AS keys,
+           string_agg(a.attname::text, ', ' ORDER BY n.ord)
+               FILTER (WHERE n.ord > i.indnkeyatts) AS included
+    FROM unnest(i.indkey::int2[]) WITH ORDINALITY AS n(attnum, ord)
+    LEFT JOIN pg_attribute AS a ON a.attrelid = i.indrelid AND a.attnum = n.attnum
+) AS k
 WHERE i.indrelid IN (SELECT oid FROM rels)
 ORDER BY t.relname, c.relname`
 

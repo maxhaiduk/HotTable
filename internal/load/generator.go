@@ -36,6 +36,9 @@ type Generator struct {
 	last    []Summary
 	// active are the groups of the current run: those whose required table exists.
 	active []*group
+	// run keeps the current run's row in hot_table.load_runs, updated by record.
+	run       *recorder
+	recording sync.WaitGroup
 }
 
 type group struct {
@@ -82,6 +85,10 @@ func (g *Generator) Start(ctx context.Context) error {
 		}
 		grp.stats = newStats()
 	}
+	run, err := startRun(ctx, g.dsn, g.lab.Table)
+	if err != nil {
+		return fmt.Errorf("record the run in hot_table.load_runs: %w", err)
+	}
 	g.active = active
 	runCtx, cancel := context.WithCancel(context.Background())
 	for _, grp := range active {
@@ -90,6 +97,9 @@ func (g *Generator) Start(ctx context.Context) error {
 			go g.work(runCtx, grp, worker, vars)
 		}
 	}
+	g.run = run
+	g.recording.Add(1)
+	go g.record(runCtx, run, active)
 	g.cancel = cancel
 	g.running = true
 	g.since = time.Now()
@@ -107,8 +117,28 @@ func (g *Generator) Stop() Status {
 	g.last = g.summaries()
 	g.cancel()
 	g.wg.Wait()
+	g.recording.Wait()
+	g.run.update(g.last, true)
+	g.run.close()
+	g.run = nil
 	g.running = false
 	return Status{Since: g.since, Summary: g.last}
+}
+
+// record updates the run's row once a second until the load stops; Stop writes the last update.
+// It reads the groups' stats directly and never takes g.mu, which Stop holds while it waits.
+func (g *Generator) record(ctx context.Context, run *recorder, active []*group) {
+	defer g.recording.Done()
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			run.update(summarize(active), false)
+		}
+	}
 }
 
 // Status reports the current run; while it runs, the summary covers it so far.
@@ -137,8 +167,12 @@ func (g *Generator) Windows() []Window {
 }
 
 func (g *Generator) summaries() []Summary {
-	summaries := make([]Summary, 0, len(g.active))
-	for _, grp := range g.active {
+	return summarize(g.active)
+}
+
+func summarize(groups []*group) []Summary {
+	summaries := make([]Summary, 0, len(groups))
+	for _, grp := range groups {
 		summaries = append(summaries, grp.stats.summary(grp.cfg.Name))
 	}
 	return summaries

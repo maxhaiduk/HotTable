@@ -40,9 +40,9 @@ type Server struct {
 	obs        *observe.Observer
 	projectDir string
 	mux        *http.ServeMux
-	mu       sync.Mutex
-	history  []Frame
-	watchers map[chan Frame]struct{}
+	mu         sync.Mutex
+	history    []Frame
+	watchers   map[chan Frame]struct{}
 }
 
 // New builds the server; Run must run for the live stream to have frames.

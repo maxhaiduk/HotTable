@@ -1,10 +1,14 @@
 package load
 
 import (
+	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Window is one second of one group's traffic. Durations are in seconds.
@@ -31,6 +35,8 @@ type Summary struct {
 	P50    float64 `json:"p50"`
 	P99    float64 `json:"p99"`
 	Max    float64 `json:"max"`
+	// ErrorCodes counts the errors by SQLSTATE; "client" stands for errors without one.
+	ErrorCodes map[string]int `json:"error_codes,omitempty"`
 }
 
 type stats struct {
@@ -40,13 +46,14 @@ type stats struct {
 	lastError    string
 	all          []float64
 	errors       int
+	codes        map[string]int
 	worst        float64
 	last         float64
 	inFlight     map[int]time.Time // worker -> query start
 }
 
 func newStats() *stats {
-	return &stats{inFlight: map[int]time.Time{}}
+	return &stats{inFlight: map[int]time.Time{}, codes: map[string]int{}}
 }
 
 func (s *stats) start(worker int) time.Time {
@@ -66,6 +73,7 @@ func (s *stats) finish(worker int, started time.Time, err error) {
 	if err != nil {
 		s.windowErrors++
 		s.errors++
+		s.codes[errorCode(err)]++
 		s.lastError = firstLine(err.Error())
 		return
 	}
@@ -126,7 +134,18 @@ func (s *stats) summary(group string) Summary {
 		P50:    percentile(s.all, 0.5),
 		P99:    percentile(s.all, 0.99),
 		Max:    s.worst,
+		// A copy: the summary outlives the lock.
+		ErrorCodes: maps.Clone(s.codes),
 	}
+}
+
+// errorCode is the error's SQLSTATE, or "client" for an error that did not come from the server.
+func errorCode(err error) string {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr.Code
+	}
+	return "client"
 }
 
 func percentile(values []float64, share float64) float64 {

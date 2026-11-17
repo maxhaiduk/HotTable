@@ -1,4 +1,4 @@
--- Lab 1, step 4.3: a partitioned copy of orders, one partition a year, to build an index piece by piece.
+-- Lab 1, step 3.3: a partitioned copy of orders, one partition a year, to build an index piece by piece.
 -- Every fourth order is copied (~5 million rows), so each year holds history and only the current
 -- one receives new orders.
 \set ON_ERROR_STOP on

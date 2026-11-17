@@ -23,8 +23,8 @@ reset: ## stop the containers and delete all data
 seed: ## (re)create the lab's data, ROWS=20000000 by default
 	$(TOOLS) psql -X -v rows=$(ROWS) -f $(LAB)/seed.sql
 
-load: ## run the load generator; Ctrl+C prints the run's summary
-	$(TOOLS) python3 tools/loadgen.py
+load: ## run the lab's load from its lab.yaml; Ctrl+C prints the run's summary
+	$(TOOLS) python3 tools/loadgen.py $(LAB)
 
 watch: ## live view: sessions, locks, index builds, replica lag
 	$(TOOLS) watch -n 1 -t psql -X -q -f tools/status.sql

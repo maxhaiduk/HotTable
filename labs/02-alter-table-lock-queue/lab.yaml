@@ -1,0 +1,22 @@
+title: ALTER TABLE і черга блокувань
+table: orders
+
+# Computed once when the load starts; the scripts use them as :name.
+vars:
+  max_order_id: SELECT max(id) FROM orders
+  customers: SELECT max(id) FROM customers
+
+# No lookup as in lab 1: without lab 1's index it scans the table for a second or two and holds
+# it all that time, so the ALTER of step 1 would wait for it.
+load:
+  - name: write
+    workers: 4
+    rate: 50
+    scripts:
+      - {file: load/update.sql, weight: 7}
+      - {file: load/insert.sql, weight: 3}
+  - name: read
+    workers: 4
+    rate: 50
+    scripts:
+      - {file: load/read.sql}

@@ -33,7 +33,7 @@ SELECT application_name AS app,
           FROM pg_stat_activity w, unnest(pg_blocking_pids(w.pid)) AS b
          WHERE w.application_name = a.application_name) AS blocked_by
 FROM pg_stat_activity AS a
-WHERE application_name LIKE 'loadgen%'
+WHERE application_name LIKE 'loadgen%' AND application_name <> 'loadgen-run'
 GROUP BY application_name
 ORDER BY application_name;
 
