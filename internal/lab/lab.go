@@ -81,6 +81,30 @@ func Read(dir string) (*Lab, error) {
 	return &l, nil
 }
 
+// List reads every lab under dir, that is each subdirectory with a lab.yaml, in name order.
+func List(dir string) ([]*Lab, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var labs []*Lab
+	for _, entry := range entries {
+		sub := filepath.Join(dir, entry.Name())
+		if !entry.IsDir() {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(sub, "lab.yaml")); err != nil {
+			continue
+		}
+		l, err := Read(sub)
+		if err != nil {
+			return nil, err
+		}
+		labs = append(labs, l)
+	}
+	return labs, nil
+}
+
 // README returns the lab's text in markdown.
 func (l *Lab) README() (string, error) {
 	data, err := os.ReadFile(filepath.Join(l.Dir, "README.md"))

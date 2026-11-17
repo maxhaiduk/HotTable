@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"os/exec"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/jackc/pgx/v5"
 
 	"hot-table/internal/lab"
 	"hot-table/internal/load"
@@ -25,7 +27,9 @@ import (
 
 // Frame is one second of the live stream.
 type Frame struct {
-	T    int64         `json:"t"` // unix seconds
+	T int64 `json:"t"` // unix seconds
+	// Lab is the lab the frame was taken for: a page that shows another one has to catch up.
+	Lab  string        `json:"lab"`
 	Load []load.Window `json:"load"`
 	DB   observe.State `json:"db"`
 }
@@ -33,32 +37,86 @@ type Frame struct {
 // historySize is how many seconds a newly opened page gets to draw its charts from.
 const historySize = 300
 
-// Server ties the lab, its load and its observer to HTTP.
+// Config is what labd starts with.
+type Config struct {
+	LabsDir    string // the catalogue: every subdirectory with a lab.yaml
+	Lab        string // the id of the lab to open first, e.g. 01-index-on-busy-table
+	DSN        string // the primary
+	UI         fs.FS
+	ProjectDir string
+}
+
+// Server ties the current lab, its load and the observer to HTTP. The page can switch to another
+// lab of the catalogue; the psql terminals do not care which lab is open.
 type Server struct {
-	lab        *lab.Lab
-	gen        *load.Generator
+	labsDir    string
+	dsn        string
 	obs        *observe.Observer
 	projectDir string
 	mux        *http.ServeMux
-	mu         sync.Mutex
-	history    []Frame
-	watchers   map[chan Frame]struct{}
+
+	switching sync.Mutex   // one switch at a time
+	labMu     sync.RWMutex // guards lab and gen
+	lab       *lab.Lab
+	gen       *load.Generator
+
+	mu       sync.Mutex
+	history  []Frame
+	watchers map[chan Frame]struct{}
 }
 
-// New builds the server; Run must run for the live stream to have frames.
-func New(l *lab.Lab, gen *load.Generator, obs *observe.Observer, ui fs.FS, projectDir string) *Server {
+// New opens the first lab; Run must run for the live stream to have frames.
+func New(cfg Config) (*Server, error) {
 	s := &Server{
-		lab: l, gen: gen, obs: obs, projectDir: projectDir,
+		labsDir: cfg.LabsDir, dsn: cfg.DSN, projectDir: cfg.ProjectDir,
 		mux: http.NewServeMux(), watchers: map[chan Frame]struct{}{},
 	}
+	l, err := s.find(cfg.Lab)
+	if err != nil {
+		return nil, err
+	}
+	if s.gen, err = load.New(l, cfg.DSN); err != nil {
+		return nil, err
+	}
+	s.lab = l
+	s.obs = observe.New(cfg.DSN, l.Table, l.Watch)
+	s.mux.HandleFunc("GET /api/labs", s.getLabs)
+	s.mux.HandleFunc("POST /api/lab", s.postLab)
 	s.mux.HandleFunc("GET /api/lab", s.getLab)
 	s.mux.HandleFunc("GET /api/load", s.getLoad)
 	s.mux.HandleFunc("POST /api/load", s.postLoad)
 	s.mux.HandleFunc("POST /api/check", s.postCheck)
 	s.mux.HandleFunc("GET /ws/live", s.live)
-	s.mux.Handle("GET /ws/term", term.Handler{Dir: projectDir})
-	s.mux.Handle("GET /", spa(ui))
-	return s
+	s.mux.Handle("GET /ws/term", term.Handler{Dir: cfg.ProjectDir})
+	s.mux.Handle("GET /", spa(cfg.UI))
+	return s, nil
+}
+
+// current returns the open lab and its load generator.
+func (s *Server) current() (*lab.Lab, *load.Generator) {
+	s.labMu.RLock()
+	defer s.labMu.RUnlock()
+	return s.lab, s.gen
+}
+
+// StopLoad stops the current lab's load; labd calls it on the way out.
+func (s *Server) StopLoad() {
+	_, gen := s.current()
+	gen.Stop()
+}
+
+// find reads the catalogue afresh, so a lab added or edited since labd started is picked up.
+func (s *Server) find(id string) (*lab.Lab, error) {
+	labs, err := lab.List(s.labsDir)
+	if err != nil {
+		return nil, err
+	}
+	for _, l := range labs {
+		if l.ID == id {
+			return l, nil
+		}
+	}
+	return nil, fmt.Errorf("no lab %q in %s", id, s.labsDir)
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -74,7 +132,8 @@ func (s *Server) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case now := <-ticker.C:
-			frame := Frame{T: now.Unix(), Load: s.gen.Windows(), DB: s.obs.Snapshot(ctx)}
+			l, gen := s.current()
+			frame := Frame{T: now.Unix(), Lab: l.ID, Load: gen.Windows(), DB: s.obs.Snapshot(ctx)}
 			s.publish(frame)
 		}
 	}
@@ -96,16 +155,118 @@ func (s *Server) publish(frame Frame) {
 }
 
 func (s *Server) getLab(w http.ResponseWriter, _ *http.Request) {
-	readme, err := s.lab.README()
+	l, _ := s.current()
+	s.writeLab(w, l)
+}
+
+func (s *Server) writeLab(w http.ResponseWriter, l *lab.Lab) {
+	readme, err := l.README()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, map[string]any{"lab": s.lab, "readme": readme})
+	writeJSON(w, map[string]any{"lab": l, "readme": readme})
+}
+
+// labEntry is a lab of the catalogue. Seeded says whether its table exists; nil when the database
+// could not be asked.
+type labEntry struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Table  string `json:"table"`
+	Seeded *bool  `json:"seeded"`
+}
+
+func (s *Server) getLabs(w http.ResponseWriter, r *http.Request) {
+	labs, err := lab.List(s.labsDir)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	tables := make([]string, len(labs))
+	for i, l := range labs {
+		tables[i] = l.Table
+	}
+	seeded := s.seeded(r.Context(), tables)
+	entries := make([]labEntry, len(labs))
+	for i, l := range labs {
+		entries[i] = labEntry{ID: l.ID, Title: l.Title, Table: l.Table}
+		if v, ok := seeded[l.Table]; ok {
+			entries[i].Seeded = &v
+		}
+	}
+	current, _ := s.current()
+	writeJSON(w, map[string]any{"labs": entries, "current": current.ID})
+}
+
+// seeded tells which of the tables exist; it returns nothing when the database does not answer.
+func (s *Server) seeded(ctx context.Context, tables []string) map[string]bool {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, s.dsn)
+	if err != nil {
+		return nil
+	}
+	defer conn.Close(context.Background())
+	rows, err := conn.Query(ctx, `SELECT t, to_regclass(t) IS NOT NULL FROM unnest($1::text[]) AS t`, tables)
+	if err != nil {
+		return nil
+	}
+	result := map[string]bool{}
+	for rows.Next() {
+		var table string
+		var exists bool
+		if rows.Scan(&table, &exists) == nil {
+			result[table] = exists
+		}
+	}
+	if rows.Err() != nil {
+		return nil
+	}
+	return result
+}
+
+// postLab opens another lab: the old one's load stops, the panels watch the new lab's tables and
+// the charts start afresh. Every open page sees the new lab id in the next frame.
+func (s *Server) postLab(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	s.switching.Lock()
+	defer s.switching.Unlock()
+	if l, _ := s.current(); l.ID == req.ID {
+		s.writeLab(w, l)
+		return
+	}
+	next, err := s.find(req.ID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	gen, err := load.New(next, s.dsn)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+		return
+	}
+	s.labMu.Lock()
+	old := s.gen
+	s.lab, s.gen = next, gen
+	s.labMu.Unlock()
+	old.Stop()
+	s.obs.Watch(next.Table, next.Watch)
+	s.mu.Lock()
+	s.history = nil
+	s.mu.Unlock()
+	s.writeLab(w, next)
 }
 
 func (s *Server) getLoad(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, s.gen.Status())
+	_, gen := s.current()
+	writeJSON(w, gen.Status())
 }
 
 func (s *Server) postLoad(w http.ResponseWriter, r *http.Request) {
@@ -116,22 +277,24 @@ func (s *Server) postLoad(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	_, gen := s.current()
 	if !req.Running {
-		writeJSON(w, s.gen.Stop())
+		writeJSON(w, gen.Stop())
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	if err := s.gen.Start(ctx); err != nil {
+	if err := gen.Start(ctx); err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
-	writeJSON(w, s.gen.Status())
+	writeJSON(w, gen.Status())
 }
 
 // postCheck runs the lab's check.py in the console container, as `make check` does.
 func (s *Server) postCheck(w http.ResponseWriter, r *http.Request) {
-	dir := s.lab.Dir
+	l, _ := s.current()
+	dir := l.Dir
 	if filepath.IsAbs(dir) {
 		rel, err := filepath.Rel(s.projectDir, dir)
 		if err != nil {
@@ -167,7 +330,7 @@ func (s *Server) live(w http.ResponseWriter, r *http.Request) {
 
 	ch := make(chan Frame, 4)
 	s.mu.Lock()
-	history := append([]Frame(nil), s.history...)
+	history := append([]Frame{}, s.history...)
 	s.watchers[ch] = struct{}{}
 	s.mu.Unlock()
 	defer func() {

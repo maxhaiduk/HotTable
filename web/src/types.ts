@@ -90,6 +90,8 @@ export interface DbState {
 
 export interface Frame {
   t: number
+  // The lab the frame was taken for.
+  lab: string
   load: LoadWindow[] | null
   db: DbState
 }
@@ -118,4 +120,17 @@ export interface LabInfo {
     load: { name: string; workers: number; rate?: number; requires?: string }[]
   }
   readme: string
+}
+
+// A lab of the catalogue; seeded is null when labd could not ask the database.
+export interface LabEntry {
+  id: string
+  title: string
+  table: string
+  seeded: boolean | null
+}
+
+export interface LabCatalog {
+  labs: LabEntry[]
+  current: string
 }

@@ -53,3 +53,9 @@ export const docsPages = {
 export function wsUrl(path: string): string {
   return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${path}`
 }
+
+// A lab's number from its id: 02-alter-table-lock-queue → 2.
+export function labNumber(id: string): string {
+  const digits = id.match(/^\d+/)?.[0]
+  return digits ? String(Number(digits)) : id
+}

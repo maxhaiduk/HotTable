@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { LabInfo, LoadStatus, Summary } from './types'
 import { useLive } from './useLive'
 import { useLayout } from './useLayout'
@@ -10,7 +10,8 @@ import { PASTE_EVENT, Terminals } from './components/Terminals'
 import { LoadButton } from './components/LoadControl'
 import { CheckButton, CheckCard, type CheckResult } from './components/Check'
 import { Splitter } from './components/Splitter'
-import { bytes, docsPages, docsUrl } from './format'
+import { LabPicker } from './components/LabPicker'
+import { bytes, docsPages, docsUrl, labNumber } from './format'
 
 const clamp = (value: number, low: number, high: number) => Math.min(Math.max(value, low), Math.max(low, high))
 
@@ -21,8 +22,20 @@ export function App() {
   const [check, setCheck] = useState<CheckResult | null>(null)
   const [termMax, setTermMax] = useState(false)
   const { layout, update, reset } = useLayout()
-  const { frames, connected } = useLive()
+  const { frames: allFrames, connected } = useLive()
+  // Frames of a lab switched away from still sit in the stream's history for a moment.
+  const frames = useMemo(
+    () => (info ? allFrames.filter((f) => f.lab === info.lab.id) : allFrames),
+    [allFrames, info],
+  )
   const frame = frames.at(-1)
+
+  // A new lab starts with a clean slate: its text, no summary or check result of the old one.
+  const switched = useCallback((next: LabInfo) => {
+    setInfo(next)
+    setSummary(null)
+    setCheck(null)
+  }, [])
 
   useEffect(() => {
     fetch('/api/lab').then((r) => r.json()).then(setInfo)
@@ -30,6 +43,19 @@ export function App() {
       .then((r) => r.json())
       .then((s: LoadStatus) => setRunning(s.running))
   }, [])
+
+  // Another tab switched labs: the stream now carries the other lab's id, so follow it.
+  const streamLab = allFrames.at(-1)?.lab
+  useEffect(() => {
+    if (!streamLab || !info || streamLab === info.lab.id) return
+    fetch('/api/lab')
+      .then((r) => r.json())
+      .then(switched)
+  }, [streamLab, info, switched])
+
+  useEffect(() => {
+    if (info) document.title = `Лаба ${labNumber(info.lab.id)}. ${info.lab.title} · Hot Table`
+  }, [info])
 
   // The stream tells whether the load runs, so a second tab or a restart of labd stays in sync;
   // whenever the load is off, the cards show the latest run's summary.
@@ -84,7 +110,7 @@ export function App() {
     // The page itself never scrolls; the lab text and the dashboard scroll inside their own areas.
     <div className="flex h-full flex-col overflow-hidden">
       <header className="flex items-center gap-4 border-b border-line bg-panel/60 px-5 py-2.5">
-        <div className="flex items-center gap-2 font-mono text-sm font-bold text-accent">
+        <div className="flex shrink-0 items-center gap-2 whitespace-nowrap font-mono text-sm font-bold text-accent">
           <span className="grid h-6 w-6 place-items-center rounded bg-accent text-ink">▚</span>
           hot-table
         </div>
@@ -95,7 +121,7 @@ export function App() {
         >
           ◧
         </button>
-        <h1 className="truncate text-sm font-semibold text-slate-100">{info?.lab.title ?? '…'}</h1>
+        <LabPicker current={info?.lab} running={running} onSwitched={switched} />
         {frame?.db.version && (
           <a
             href={docsUrl(frame.db.version)}
@@ -144,7 +170,9 @@ export function App() {
 
       {/* Hidden areas stay mounted: psql sessions, charts and the text's scroll position live on. */}
       <div className="flex min-h-0 flex-1">
+        {/* Keyed by the lab, so another lab's text starts at its top. */}
         <aside
+          key={info?.lab.id}
           style={{ width: clamp(layout.textWidth, 280, window.innerWidth * 0.7) }}
           className={textHidden ? 'hidden' : 'shrink-0 overflow-y-auto px-6 py-5'}
         >
@@ -165,7 +193,7 @@ export function App() {
             {/* The charts' series come from the lab's load groups, so they wait for the lab. */}
             {info && (
               <Charts
-                key={info.lab.load.map((g) => g.name).join()}
+                key={`${info.lab.id}:${info.lab.load.map((g) => g.name).join()}`}
                 frames={frames}
                 groups={info.lab.load.map((g) => g.name)}
               />

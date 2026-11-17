@@ -6,6 +6,7 @@ package observe
 import (
 	"context"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -208,7 +209,10 @@ FROM pg_stat_replication`
 
 // Observer keeps one connection to the primary and takes snapshots through it.
 type Observer struct {
-	dsn    string
+	dsn string
+
+	// mu serializes snapshots with Watch, which switching labs calls from another goroutine.
+	mu     sync.Mutex
 	table  string   // the lab's table, for its row estimate
 	tables []string // the table and the watched ones, for locks and indexes
 	conn   *pgx.Conn
@@ -223,8 +227,17 @@ func New(dsn, table string, watch []string) *Observer {
 	return &Observer{dsn: dsn, table: table, tables: append([]string{table}, watch...)}
 }
 
+// Watch points the observer at another lab's table and watched tables.
+func (o *Observer) Watch(table string, watch []string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.table, o.tables = table, append([]string{table}, watch...)
+}
+
 // Snapshot returns the current state; a failure is reported in State.Error.
 func (o *Observer) Snapshot(ctx context.Context) State {
+	o.mu.Lock()
+	defer o.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	if err := o.ensureConn(ctx); err != nil {

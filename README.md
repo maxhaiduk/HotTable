@@ -37,8 +37,9 @@ make seed    # дані лаби 1, ~4 хв
 make help    # усі команди
 ```
 
-Далі відкривай [лабу 1](labs/01-index-on-busy-table/README.md). Інша лаба вибирається змінною
-`LAB` у будь-якій команді: `make ui LAB=labs/02-alter-table-lock-queue`.
+Далі відкривай [лабу 1](labs/01-index-on-busy-table/README.md). У веб-інтерфейсі лаби
+перемикаються в шапці, назвою лаби; у терміналі лабу вибирає змінна `LAB` будь-якої команди:
+`make check LAB=labs/02-alter-table-lock-queue`.
 
 ## Веб-інтерфейс
 
